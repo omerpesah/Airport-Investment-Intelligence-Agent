@@ -1,0 +1,132 @@
+# =============================================================================
+# Deterministic Investment Decision Engine -- configuration
+# -----------------------------------------------------------------------------
+# EVERY threshold, weight, band cutoff, and gate lives here. There are no magic
+# numbers in the engine code. Analysts retune the model by editing this file;
+# golden tests (tests/test_engine_golden.py) pin behavior so edits are visible.
+#
+# Scoring model:
+#   1. Each dimension's raw value -> 0-100 subscore via a piecewise-linear curve
+#      defined by `points` (list of [raw_value, subscore], ascending in x).
+#      Values below the first point clamp to its score; above the last clamp too.
+#   2. composite = sum(weight_i * subscore_i) over AVAILABLE dimensions, with
+#      weights renormalized to the available set.
+#   3. Hard gates may cap or promote the category regardless of composite.
+#   4. Classification cutoffs map composite -> category.
+# =============================================================================
+
+version: 1
+
+# Weights must sum to 1.0 across all dimensions (validated at load).
+weights:
+  passenger_growth: 0.20
+  flight_congestion: 0.20
+  delay_rate: 0.10
+  long_haul_share: 0.10
+  capacity_utilization: 0.15
+  demand_capacity_gap: 0.25
+
+# Piecewise-linear scoring curves. x = raw metric value, y = 0-100 subscore.
+# `higher_is_better` documents intent; the curve already encodes direction.
+dimensions:
+  passenger_growth:        # 3-band: YoY flight-ops or enplanement growth (fraction, e.g. 0.05 = 5%)
+    unit: "YoY growth (fraction)"
+    higher_is_better: true
+    points: [[-0.05, 0], [0.0, 25], [0.03, 60], [0.06, 90], [0.10, 100]]
+    bands: {weak: 25, moderate: 60, strong: 90}
+
+  flight_congestion:       # daily ops / daily declared capacity (ratio)
+    unit: "ops/capacity ratio"
+    higher_is_better: true
+    points: [[0.2, 0], [0.5, 30], [0.75, 65], [0.9, 90], [1.1, 100]]
+    bands: {weak: 30, moderate: 65, strong: 90}
+
+  delay_rate:              # fraction of flights delayed >15 min. Higher = more strain = stronger modernization case.
+    unit: "fraction delayed >15min"
+    higher_is_better: true
+    points: [[0.05, 0], [0.15, 35], [0.22, 70], [0.30, 100]]
+    bands: {weak: 35, moderate: 70, strong: 100}
+
+  long_haul_share:         # fraction of departures that are long-haul (>= long_haul_distance_km or international)
+    unit: "fraction long-haul"
+    higher_is_better: true
+    points: [[0.0, 0], [0.1, 30], [0.25, 65], [0.45, 100]]
+    bands: {weak: 30, moderate: 65, strong: 100}
+
+  capacity_utilization:    # seat load factor / gate utilization (fraction)
+    unit: "utilization fraction"
+    higher_is_better: true
+    points: [[0.5, 0], [0.7, 40], [0.82, 75], [0.92, 100]]
+    bands: {weak: 40, moderate: 75, strong: 100}
+
+  demand_capacity_gap:     # (forecast demand - current capacity) / capacity. Positive => unmet demand.
+    unit: "demand-capacity gap fraction"
+    higher_is_better: true
+    points: [[-0.10, 0], [0.0, 30], [0.10, 65], [0.25, 100]]
+    bands: {weak: 30, moderate: 65, strong: 100}
+
+# Classification cutoffs on the composite (0-100). Checked high -> low.
+classification:
+  invest: 75
+  consider: 60
+  monitor: 40
+  # below `monitor` => Low Priority
+
+# Hard business rules. Applied AFTER composite is computed. Each names itself so
+# DecisionResult.gates_fired is human-readable. `requires` lists dimensions that
+# must be AVAILABLE for the gate to evaluate (otherwise the gate is skipped).
+gates:
+  # Gate A: no expansion thesis if demand is not outrunning capacity and the
+  # airport is under-utilized -- cap at Low Priority even if traffic looks busy.
+  no_demand_thesis:
+    requires: [demand_capacity_gap, capacity_utilization]
+    when:
+      demand_capacity_gap_lte: 0.0
+      capacity_utilization_lt: 0.60
+    action: cap
+    cap_at: "Low Priority"
+
+  # Gate B: sustained contraction cannot be rated above Monitor.
+  shrinking_traffic:
+    requires: [passenger_growth]
+    when:
+      passenger_growth_lt: 0.0
+    action: cap
+    cap_at: "Monitor"
+
+  # Gate C: acute, fundable strain -> eligible for Invest regardless of composite.
+  acute_strain:
+    requires: [flight_congestion, delay_rate, demand_capacity_gap]
+    when:
+      flight_congestion_subscore_gte: 90
+      delay_rate_subscore_gte: 70
+      demand_capacity_gap_gt: 0.0
+    action: promote
+    promote_to: "Invest"
+
+# Data-sufficiency policy.
+#   - If total available weight < min_coverage_for_decision -> Insufficient Data.
+#   - If any dimension in `critical` is missing, coverage is reported but a
+#     warning is attached; the decision still proceeds unless below the floor.
+data_sufficiency:
+  min_coverage_for_decision: 0.30   # need >=30% of decision weight backed by data
+  critical: [demand_capacity_gap, flight_congestion]
+
+# Pinned versions of offline-ingested datasets (see design.md §5). These are
+# slow-moving bulk sources with no live API; the ingestion pipeline writes
+# immutable snapshots and the runtime loads exactly the version pinned here.
+#   * Production MUST pin an explicit period (e.g. "2026_06") for reproducibility.
+#   * "latest" is a development-only alias (newest snapshot on disk).
+#   * null means no snapshot is pinned -> that dimension stays a data gap.
+data_version:
+  taf_snapshot: "2025"               # FAA 2025 TAF, forecast year 2030; produced by ingestion/taf_ingest.py
+
+# Parameters used by the data tools to DERIVE raw dimension values from live APIs.
+# (Kept here so the analyst-facing knobs are all in one file.)
+derivation:
+  long_haul_distance_km: 2400        # ~1500 mi threshold for "long-haul"
+  ops_per_runway_per_hour: 30        # mixed arr/dep throughput assumption
+  operating_hours_per_day: 18        # effective daily operating window
+  flight_window_days: 2              # OpenSky lookback window for ops/long-haul
+  growth_window_days: 2              # window size for YoY growth comparison
+  congestion_bbox_radius_km: 30      # radius for instantaneous states snapshot
