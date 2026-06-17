@@ -29,7 +29,7 @@ from typing import Callable, List, Optional
 from .memory import Conversation
 from .tools_schema import TOOLS, run_tool
 
-DEFAULT_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-4-8")
+DEFAULT_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 MAX_TOOL_ROUNDS = 8
 MAX_TOKENS = 4096
 # The Anthropic SDK retries transient errors (429/5xx/connection) itself with

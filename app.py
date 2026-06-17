@@ -53,8 +53,8 @@ with st.sidebar:
     if not key_set:
         st.warning("Set ANTHROPIC_API_KEY (env or .env) to enable the chat.")
     st.text_input(
-        "Model", value=os.getenv("ANTHROPIC_MODEL", "claude-opus-4-8"), key="model_name",
-        help="Any Anthropic model with tool calling (e.g. claude-opus-4-8, claude-sonnet-4-6).",
+        "Model", value=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"), key="model_name",
+        help="Any Anthropic model with tool calling (e.g. claude-sonnet-4-6, claude-opus-4-8).",
     )
     st.divider()
     st.markdown("**Try asking:**")
