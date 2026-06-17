@@ -37,6 +37,15 @@ st.caption(
     "never from Claude."
 )
 
+# Clickable example prompts (rendered as buttons in the sidebar). Clicking one
+# submits it to the chat exactly as if the user had typed it.
+EXAMPLE_PROMPTS = [
+    "Which airports in New England are strong candidates for terminal expansion?",
+    "Compare LAX and SNA congestion levels.",
+    "What percentage of flights from ANC are long-haul?",
+    "What is the unmet flight demand at SFO and why?",
+]
+
 # --- Sidebar ----------------------------------------------------------------
 with st.sidebar:
     st.header("About")
@@ -57,13 +66,11 @@ with st.sidebar:
         help="Any Anthropic model with tool calling (e.g. claude-sonnet-4-6, claude-opus-4-8).",
     )
     st.divider()
-    st.markdown("**Try asking:**")
-    st.markdown(
-        "- Which airports in New England are strong candidates for terminal expansion?\n"
-        "- Compare LAX and SNA congestion levels.\n"
-        "- What percentage of flights from ANC are long-haul?\n"
-        "- What is the unmet flight demand at SFO and why?"
-    )
+    st.markdown("**Try asking:** *(click to send)*")
+    for i, example in enumerate(EXAMPLE_PROMPTS):
+        if st.button(example, key=f"example_{i}", use_container_width=True):
+            # Stash it; the chat block below picks it up on this same rerun.
+            st.session_state.pending_prompt = example
     if st.button("Reset conversation"):
         st.session_state.pop("agent", None)
         st.session_state.pop("history", None)
@@ -81,7 +88,10 @@ for role, text in st.session_state.history:
         st.markdown(text)
 
 # --- Input ------------------------------------------------------------------
-prompt = st.chat_input("Ask about airport investment candidacy, congestion, long-haul share…")
+# A prompt can come from the chat box OR from clicking a "Try asking" button
+# (which stored it in session_state). Either way it flows through the same path.
+typed = st.chat_input("Ask about airport investment candidacy, congestion, long-haul share…")
+prompt = typed or st.session_state.pop("pending_prompt", None)
 if prompt:
     st.session_state.history.append(("user", prompt))
     with st.chat_message("user"):
