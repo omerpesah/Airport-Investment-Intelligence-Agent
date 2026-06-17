@@ -1,4 +1,4 @@
-"""LLM orchestration loop (Anthropic).
+"""LLM orchestration loop (Anthropic, with OpenAI fallback).
 
 Responsibilities (and ONLY these):
   * understand user intent
@@ -8,6 +8,13 @@ Responsibilities (and ONLY these):
 
 It must NOT compute metrics, scores, rankings, or recommendations. Those come
 exclusively from tool results produced by the deterministic engine.
+
+Provider strategy: every model call goes through `Agent._create`, which calls
+Anthropic first. The Anthropic SDK retries transient errors (429/5xx/connection)
+itself; only if it still fails do we fall back to OpenAI (see agent/providers.py),
+which translates this Anthropic-format transcript to/from OpenAI's Chat Completions
+API. The fallback is automatic when OPENAI_API_KEY is set and the `openai` package
+is installed; otherwise the original Anthropic error propagates.
 
 Anthropic API differences from OpenAI:
   * client.messages.create() instead of client.chat.completions.create()
@@ -26,6 +33,7 @@ import logging
 import os
 from typing import Callable, List, Optional
 
+from . import providers
 from .memory import Conversation
 from .tools_schema import TOOLS, run_tool
 
@@ -126,30 +134,25 @@ class Agent:
         for round_idx in range(MAX_TOOL_ROUNDS):
             if round_idx > 0:
                 emit("Reviewing the data and deciding the next step…")
-            try:
-                response = client.messages.create(
-                    model=self.model,
-                    system=convo.system_prompt,
-                    messages=convo.messages,
-                    tools=TOOLS,
-                    max_tokens=MAX_TOKENS,
-                )
-            except Exception:
-                logger.exception(
-                    "Anthropic messages.create failed (round %d/%d, model=%s)",
-                    round_idx + 1, MAX_TOOL_ROUNDS, self.model,
-                )
-                raise
+            response = self._create(
+                emit,
+                client,
+                system=convo.system_prompt,
+                messages=convo.messages,
+                tools=TOOLS,
+                max_tokens=MAX_TOKENS,
+                context=f"round {round_idx + 1}/{MAX_TOOL_ROUNDS}",
+            )
 
             # No tool calls — done.
             if response.stop_reason == "end_turn":
                 emit("Writing the explanation…")
                 text = next((b.text for b in response.content if b.type == "text"), "")
-                convo.add_assistant(response.content)
+                convo.add_assistant(providers.to_history_blocks(response.content))
                 return text
 
             # Record the assistant's response (includes tool_use blocks).
-            convo.add_assistant(response.content)
+            convo.add_assistant(providers.to_history_blocks(response.content))
 
             # Execute each tool and collect results for one batched user message.
             tool_results = []
@@ -172,25 +175,74 @@ class Agent:
 
         # Tool-round budget exhausted; ask the model to wrap up with what it has.
         emit("Wrapping up with the data gathered so far…")
-        try:
-            final = client.messages.create(
-                model=self.model,
-                system=convo.system_prompt,
-                messages=convo.messages + [
-                    {
-                        "role": "user",
-                        "content": "Summarize your findings now using the data already "
-                        "gathered. Do not call more tools.",
-                    }
-                ],
-                max_tokens=MAX_TOKENS,
-            )
-        except Exception:
-            logger.exception("Anthropic messages.create failed (final wrap-up, model=%s)", self.model)
-            raise
+        final = self._create(
+            emit,
+            client,
+            system=convo.system_prompt,
+            messages=convo.messages + [
+                {
+                    "role": "user",
+                    "content": "Summarize your findings now using the data already "
+                    "gathered. Do not call more tools.",
+                }
+            ],
+            max_tokens=MAX_TOKENS,
+            context="final wrap-up",
+        )
         text = next((b.text for b in final.content if b.type == "text"), "")
-        convo.add_assistant(final.content)
+        convo.add_assistant(providers.to_history_blocks(final.content))
         return text
+
+    def _create(
+        self,
+        emit: Callable[[str], None],
+        client,
+        *,
+        system: str,
+        messages: list,
+        max_tokens: int,
+        tools: Optional[list] = None,
+        context: str = "",
+    ):
+        """Call Anthropic; on failure after its own retries, fall back to OpenAI.
+
+        Returns an object exposing `.stop_reason` and `.content` blocks regardless
+        of which provider answered, so the caller stays provider-agnostic. If
+        Anthropic fails and OpenAI is not configured, the Anthropic error is re-raised.
+        """
+        kwargs = {
+            "model": self.model,
+            "system": system,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if tools is not None:
+            kwargs["tools"] = tools
+        try:
+            return client.messages.create(**kwargs)
+        except Exception:
+            logger.exception(
+                "Anthropic call failed after %d retries (%s, model=%s)",
+                ANTHROPIC_MAX_RETRIES, context or "request", self.model,
+            )
+            if not providers.openai_available():
+                logger.error(
+                    "OpenAI fallback unavailable (set OPENAI_API_KEY and "
+                    "`pip install openai`); re-raising the Anthropic error."
+                )
+                raise
+            emit(f"Anthropic unavailable — falling back to OpenAI ({providers.OPENAI_MODEL})…")
+            logger.warning(
+                "Falling back to OpenAI (model=%s, %s).",
+                providers.OPENAI_MODEL, context or "request",
+            )
+            return providers.call_openai(
+                model=providers.OPENAI_MODEL,
+                system=system,
+                messages=messages,
+                tools=tools,
+                max_tokens=max_tokens,
+            )
 
     def _update_focus(self, name: str, args: dict, result: dict) -> None:
         """Track recently discussed airports/regions for follow-up context."""

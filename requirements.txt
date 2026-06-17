@@ -1,5 +1,6 @@
 streamlit>=1.32
 anthropic>=0.20
+openai>=1.0  # optional LLM fallback when Anthropic fails after retries (agent/providers.py)
 pydantic>=2.6
 pandas>=2.0
 pyarrow>=14.0
