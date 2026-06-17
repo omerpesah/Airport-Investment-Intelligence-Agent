@@ -107,7 +107,10 @@ if prompt:
         except LLMNotConfigured as exc:
             status.update(label="Not configured", state="error", expanded=False)
             st.error(str(exc))
-        except Exception as exc:  # surface unexpected errors instead of crashing
+        except Exception:  # keep the UI calm; full detail goes to the logs only
             status.update(label="Error", state="error", expanded=False)
             logger.exception("Unhandled error while answering a user turn")
-            st.error(f"Unexpected error: {type(exc).__name__}: {exc}")
+            st.error(
+                "Sorry — there was a problem getting an answer. Please try again "
+                "in a moment. (Details have been logged for the team.)"
+            )
