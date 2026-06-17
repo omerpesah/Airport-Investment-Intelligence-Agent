@@ -95,10 +95,6 @@ def cache_set(key: Any, value: Any) -> None:
     _CACHE[key] = (time.time(), value)
 
 
-def clear_cache() -> None:
-    _CACHE.clear()
-
-
 # ----------------------------------------------------------------------------
 # On-disk last-known-good cache (survives process restarts). Used for the static
 # OurAirports CSVs: a fresh process with a cold in-process cache can still resolve

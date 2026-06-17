@@ -4,6 +4,8 @@
 
 Help a firm that invests in U.S. airport **terminal expansion / modernization** find airports where **operational demand signals** make a project attractive. The system answers natural-language questions, supports follow-ups, and — critically — keeps **all investment judgment in deterministic code**, using the LLM only for language.
 
+**Note on Scoping:** The system gauges *investment attractiveness* through operational **demand** signals, not profitability directly. True project economics — construction costs, concession revenues, financing — are project-specific and private (not in public datasets), so they are out of scope; the engine treats strong, unmet operational demand as the public-data proxy for a fundable expansion case.
+
 ## 2. Core principle: separate judgment from language
 
 ```

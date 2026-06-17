@@ -22,6 +22,10 @@ Each airport is scored on **six dimensions**, combined into a 0–100 composite,
 adjusted by **hard gates**, then mapped to a category. Every number below lives in
 `engine/config.yaml` — there are no magic numbers in engine code.
 
+The composite measures **investment attractiveness from operational demand**, not
+profitability: construction costs, concession revenue, and financing are
+project-specific, private, and out of scope (see `design.md` §1).
+
 ### Dimensions (raw signal → direction)
 
 | Dimension | Raw signal | Direction | Weight |
